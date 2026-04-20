@@ -1,0 +1,188 @@
+name: dotnet-microservices
+
+services:
+  seq:
+    image: datalust/seq:2025.1
+    environment:
+      ACCEPT_EULA: Y
+    ports:
+      - "5341:80"
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62
+    ports:
+      - "16686:16686"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    command: ["--config=/etc/otel-collector-config.yml"]
+    volumes:
+      - ./infra/otel-collector/otel-collector-config.yml:/etc/otel-collector-config.yml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  postgres-identity:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: identitydb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres_identity_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d identitydb"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres-product:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: productdb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_product_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d productdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres-order:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: orderdb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5435:5432"
+    volumes:
+      - postgres_order_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orderdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres-notification:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: notificationdb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5436:5432"
+    volumes:
+      - postgres_notification_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d notificationdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  identity-service:
+    build:
+      context: .
+      dockerfile: src/services/IdentityService/IdentityService.Api/Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Db: Host=postgres-identity;Port=5432;Database=identitydb;Username=postgres;Password=postgres
+      Seq__ServerUrl: http://seq:5341
+      Otlp__Endpoint: http://otel-collector:4317
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+    depends_on:
+      postgres-identity:
+        condition: service_healthy
+    ports:
+      - "5001:8080"
+
+  product-service:
+    build:
+      context: .
+      dockerfile: src/services/ProductService/ProductService.Api/Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Db: Host=postgres-product;Port=5432;Database=productdb;Username=postgres;Password=postgres
+      Seq__ServerUrl: http://seq:5341
+      Otlp__Endpoint: http://otel-collector:4317
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+    depends_on:
+      postgres-product:
+        condition: service_healthy
+    ports:
+      - "5002:8080"
+
+  order-service:
+    build:
+      context: .
+      dockerfile: src/services/OrderService/OrderService.Api/Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Db: Host=postgres-order;Port=5432;Database=orderdb;Username=postgres;Password=postgres
+      Seq__ServerUrl: http://seq:5341
+      Otlp__Endpoint: http://otel-collector:4317
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+    depends_on:
+      postgres-order:
+        condition: service_healthy
+    ports:
+      - "5003:8080"
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: src/services/NotificationService/NotificationService.Api/Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Db: Host=postgres-notification;Port=5432;Database=notificationdb;Username=postgres;Password=postgres
+      Seq__ServerUrl: http://seq:5341
+      Otlp__Endpoint: http://otel-collector:4317
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+    depends_on:
+      postgres-notification:
+        condition: service_healthy
+    ports:
+      - "5004:8080"
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: src/gateway/ApiGateway/Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      Seq__ServerUrl: http://seq:5341
+      Otlp__Endpoint: http://otel-collector:4317
+    depends_on:
+      - identity-service
+      - product-service
+      - order-service
+      - notification-service
+    ports:
+      - "5000:8080"
+
+volumes:
+  postgres_identity_data:
+  postgres_product_data:
+  postgres_order_data:
+  postgres_notification_data:
+

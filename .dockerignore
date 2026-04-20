@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/.vs/
+**/.idea/
+**/.vscode/
+
+src/web/dashboard/.next/
+src/web/dashboard/node_modules/
+
+**/.git/
+
